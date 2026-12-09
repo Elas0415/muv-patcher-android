@@ -51,6 +51,7 @@ object TranslationUpdater {
         val remoteHash: String,
         val localHash: String?,
         val remoteScenes: Int,
+        val warnings: List<String> = emptyList(),
     ) {
         val isEmpty: Boolean get() = entries.isEmpty()
     }
@@ -70,9 +71,15 @@ object TranslationUpdater {
         onStage("下载远端清单")
         val remote = fetchRemoteManifest()
         val entries = ArrayList<Entry>()
+        val warnings = ArrayList<String>()
 
         if (local == null || local["names"] != remote["names"]) {
-            entries += Entry("names/zh_Hans.json", "人名")
+            val valid = runCatching { isNamesPayload(fetch("names/zh_Hans.json")) }.getOrDefault(false)
+            if (valid) {
+                entries += Entry("names/zh_Hans.json", "人名")
+            } else {
+                warnings += "上游 names 文件格式异常（与 static 内容相同），已跳过人名更新"
+            }
         }
         if (local == null || local["static"] != remote["static"]) {
             entries += Entry("static/zh_Hans.json", "数据表")
@@ -95,6 +102,7 @@ object TranslationUpdater {
             remoteHash = remote["hash"] as? String ?: "",
             localHash = local?.get("hash") as? String,
             remoteScenes = remoteScenes.size,
+            warnings = warnings,
         )
     }
 
@@ -110,6 +118,7 @@ object TranslationUpdater {
                 async(Dispatchers.IO) {
                     semaphore.withPermit {
                         val data = fetch(entry.remotePath)
+                        validate(entry.remotePath, data)
                         writeFile(fs, entry.remotePath, data)
                         onProgress(counter.incrementAndGet(), total, entry.label)
                     }
@@ -120,8 +129,32 @@ object TranslationUpdater {
         // 清单最后写入：中途失败时下次仍会重新补齐缺失文件
         if (manifest != null) {
             val data = fetch(manifest.remotePath)
+            validate(manifest.remotePath, data)
             writeFile(fs, manifest.remotePath, data)
             onProgress(counter.incrementAndGet(), total, manifest.label)
+        }
+    }
+
+    private fun isNamesPayload(data: ByteArray): Boolean {
+        @Suppress("UNCHECKED_CAST")
+        val obj = runCatching { Json.parse(String(data, Charsets.UTF_8)) as? Map<String, Any?> }
+            .getOrNull() ?: return false
+        return obj.containsKey("speakerNames") && obj.containsKey("teamNames")
+    }
+
+    /** 写盘前校验文件结构，避免把上游的错误文件覆盖到本地。 */
+    private fun validate(relativePath: String, data: ByteArray) {
+        @Suppress("UNCHECKED_CAST")
+        val obj = runCatching { Json.parse(String(data, Charsets.UTF_8)) as? Map<String, Any?> }
+            .getOrNull() ?: throw IOException("上游文件不是合法 JSON：$relativePath")
+        when {
+            relativePath.startsWith("names/") && !isNamesPayload(data) ->
+                throw IOException("上游 names 文件格式异常（缺少 speakerNames/teamNames）")
+            relativePath.startsWith("static/") && obj.containsKey("speakerNames") ->
+                throw IOException("上游 static 文件格式异常（内容疑似 names）")
+            relativePath.startsWith("manifest/") &&
+                !(obj.containsKey("hash") && obj.containsKey("scenes") && obj.containsKey("static")) ->
+                throw IOException("上游清单缺少必要字段")
         }
     }
 

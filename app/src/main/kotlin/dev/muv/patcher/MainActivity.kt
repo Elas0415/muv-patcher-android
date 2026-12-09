@@ -130,12 +130,18 @@ class MainActivity : AppCompatActivity() {
                 }
                 log("翻译源：${TranslationUpdater.activeSourceName}")
                 pendingPlan = plan
+                plan.warnings.forEach { log("警告：$it") }
                 if (plan.isEmpty) {
-                    translationStatus.text = "已是最新（远端 ${plan.remoteScenes} 个场景）"
+                    translationStatus.text = if (plan.warnings.isEmpty()) {
+                        "已是最新（远端 ${plan.remoteScenes} 个场景）"
+                    } else {
+                        "已是最新；${plan.warnings.first()}"
+                    }
                     applyButton.isEnabled = false
                 } else {
                     translationStatus.text =
-                        "可更新 ${plan.entries.size} 个文件（远端 ${plan.remoteScenes} 个场景）"
+                        "可更新 ${plan.entries.size} 个文件（远端 ${plan.remoteScenes} 个场景）" +
+                            if (plan.warnings.isEmpty()) "" else "；${plan.warnings.first()}"
                     applyButton.isEnabled = true
                 }
                 log("翻译：${translationStatus.text}")
