@@ -13,6 +13,7 @@
     <string name="translation_title">翻译更新</string>
     <string name="translation_hint">通过 Shizuku 把上游最新翻译写入游戏目录，重启游戏后生效</string>
     <string name="translation_idle">尚未检查</string>
+    <string name="source_label">翻译源</string>
     <string name="check_update">检查更新</string>
     <string name="apply_update">下载并应用</string>
 </resources>

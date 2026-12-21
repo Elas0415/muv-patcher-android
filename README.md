@@ -6,7 +6,8 @@
 
 - **注入**：选择原版 APK → 替换 `libmain.so`、写入 `assets/LemonLoader/**` → 重写 ZIP → 自签 v2 → 安装/导出
 - **纯 Kotlin 实现**：二进制 AXML 解析、raw-copy ZIP 重写与 4KB/16KB 对齐、APK Signature Scheme v2
-- **翻译更新**：读取上游 `manifest` 与本地清单做哈希比对，只下载差异；6 路并发 + 连接池 + 多源回退
+- **翻译更新**：可选翻译源（Yaku 翻译站 / GitHub 上游含镜像），按 `manifest` 哈希比对只下载差异；6 路并发 + 连接池
+- **内容校验**：写盘前校验 `names` / `static` 结构，异常文件会被跳过，不覆盖本地可用数据
 - **Shizuku**：以 UserService（shell 身份）写入 `Android/data/<包名>/files/MelonLoader/UserData/MuvluvMod/local-translation`
 
 ## 环境

@@ -1,13 +1,19 @@
 package dev.muv.patcher
 
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.os.PowerManager
+import android.view.View
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
 import android.widget.CheckBox
 import android.widget.ProgressBar
+import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -44,6 +50,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var checkButton: MaterialButton
     private lateinit var applyButton: MaterialButton
     private lateinit var translationStatus: TextView
+    private lateinit var sourceSpinner: Spinner
+
+    private lateinit var prefs: SharedPreferences
+    private var selectedSource: TranslationSource = TranslationSource.YAKU
 
     private var sourceFile: File? = null
     private val outputFile: File by lazy { File(cacheDir, "output.apk") }
@@ -88,6 +98,32 @@ class MainActivity : AppCompatActivity() {
         checkButton = findViewById(R.id.check_update)
         applyButton = findViewById(R.id.apply_update)
         translationStatus = findViewById(R.id.translation_status)
+        sourceSpinner = findViewById(R.id.source_spinner)
+
+        prefs = getSharedPreferences("settings", Context.MODE_PRIVATE)
+        selectedSource = TranslationSource.fromId(prefs.getString("source", null))
+        val adapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_spinner_item,
+            TranslationSource.values().map { it.label },
+        )
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        sourceSpinner.adapter = adapter
+        sourceSpinner.setSelection(selectedSource.ordinal, false)
+        sourceSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                val picked = TranslationSource.values()[position]
+                if (picked == selectedSource) return
+                selectedSource = picked
+                prefs.edit().putString("source", picked.id).apply()
+                pendingPlan = null
+                applyButton.isEnabled = false
+                translationStatus.text = "翻译源已切换为 ${picked.label}，请重新检查"
+                log("翻译源切换：${picked.label}")
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
 
         pickButton.setOnClickListener {
             pickApk.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream", "*/*"))
@@ -123,12 +159,12 @@ class MainActivity : AppCompatActivity() {
                 val plan = withContext(Dispatchers.IO) {
                     ShizukuFs.withFs(this@MainActivity) { fs ->
                         if (!fs.exists(TranslationUpdater.TARGET)) throw MissingDirectoryException()
-                        TranslationUpdater.buildPlan(fs) { stage ->
+                        TranslationUpdater.buildPlan(fs, selectedSource) { stage ->
                             runOnUiThread { translationStatus.text = "$stage…" }
                         }
                     }
                 }
-                log("翻译源：${TranslationUpdater.activeSourceName}")
+                log("翻译源：${plan.source.label}")
                 pendingPlan = plan
                 plan.warnings.forEach { log("警告：$it") }
                 if (plan.isEmpty) {
@@ -178,7 +214,7 @@ class MainActivity : AppCompatActivity() {
                 val started = System.currentTimeMillis()
                 withContext(Dispatchers.IO) {
                     ShizukuFs.withFs(this@MainActivity) { fs ->
-                        TranslationUpdater.apply(fs, plan) { done, total, label ->
+                        TranslationUpdater.apply(plan, fs) { done, total, label ->
                             if (done % 10 == 0 || done == total) {
                                 runOnUiThread {
                                     setProgress(
@@ -398,6 +434,7 @@ class MainActivity : AppCompatActivity() {
         installButton.isEnabled = !value && outputFile.isFile
         exportButton.isEnabled = !value && outputFile.isFile
         checkButton.isEnabled = !value
+        sourceSpinner.isEnabled = !value
         applyButton.isEnabled = !value && pendingPlan?.isEmpty == false
     }
 
