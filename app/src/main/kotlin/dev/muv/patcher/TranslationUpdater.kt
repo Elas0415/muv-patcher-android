@@ -149,7 +149,9 @@ object TranslationUpdater {
     suspend fun apply(plan: Plan, fs: IRemoteFs, onProgress: (Int, Int, String) -> Unit) {
         val total = plan.entries.size + 1
         val counter = AtomicInteger(0)
-        val semaphore = Semaphore(PARALLELISM)
+        // Yaku 对高并发会返回 503，降到 2 路；GitHub 镜像可以跑到 6 路
+        val parallelism = if (plan.source == TranslationSource.YAKU) 2 else PARALLELISM
+        val semaphore = Semaphore(parallelism)
 
         coroutineScope {
             plan.entries.map { entry ->
@@ -238,7 +240,8 @@ object TranslationUpdater {
                 lastError = e
             }
         }
-        throw IOException("无法连接翻译源（已尝试 ${candidates.size} 个地址），请检查网络或代理", lastError)
+        val detail = lastError?.message ?: "未知错误"
+        throw IOException("无法连接翻译源（$detail，已尝试 ${candidates.size} 个地址）", lastError)
     }
 
     private fun yakuUrl(key: String): String = when {
@@ -258,14 +261,34 @@ object TranslationUpdater {
     }
 
     private fun request(url: String): ByteArray {
-        val request = Request.Builder()
-            .url(url)
-            .header("User-Agent", "MuvPatcher")
-            .build()
-        client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw IOException("HTTP ${response.code}：$url")
-            return response.body?.bytes() ?: throw IOException("空响应：$url")
+        val attempts = 5
+        var lastError: IOException? = null
+        for (attempt in 0 until attempts) {
+            val request = Request.Builder()
+                .url(url)
+                .header("User-Agent", "MuvPatcher")
+                .build()
+            try {
+                client.newCall(request).execute().use { response ->
+                    if (response.isSuccessful) {
+                        return response.body?.bytes() ?: throw IOException("空响应：$url")
+                    }
+                    val error = IOException("HTTP ${response.code}：$url")
+                    if (response.code != 429 && response.code < 500) throw error
+                    lastError = error
+                }
+            } catch (e: IOException) {
+                lastError = e
+                if (e.message?.startsWith("HTTP ") == true &&
+                    e.message?.startsWith("HTTP 5") != true &&
+                    e.message?.startsWith("HTTP 429") != true
+                ) {
+                    throw e
+                }
+            }
+            if (attempt < attempts - 1) Thread.sleep(400L * (attempt + 1))
         }
+        throw lastError ?: IOException("请求失败：$url")
     }
 
     private fun writeFile(fs: IRemoteFs, localPath: String, data: ByteArray) {
